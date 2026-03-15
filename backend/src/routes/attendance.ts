@@ -68,33 +68,59 @@ function findNearestShift(shiftTimes: string[], now: Date): { shift: string; isL
   return best ? { shift: best.shift, isLate: best.isLate } : null;
 }
 
-// 工具：IP 检查（当前已禁用，所有 IP 均放行）
-function checkIp(req: AuthRequest): { ip: string; allowed: boolean; error?: string } {
-  const clientIp =
+// 工具：校验 IPv6 地址是否属于公司 Wi-Fi（前 64 位匹配 240e:37d:2176:35ae）
+function isCompanyIPv6(ip: string): boolean {
+  // 公司 IPv6 前缀（前4组），允许各组补零后对比
+  const COMPANY_PREFIX = ['240e', '037d', '2176', '35ae'];
+  const lower = ip.toLowerCase().trim();
+  // 仅处理完整 IPv6（含冒号），跳过 IPv4
+  if (!lower.includes(':')) return false;
+  // 去掉可能的 [] 包裹（如 [::1]）
+  const clean = lower.replace(/^\[|\]$/g, '');
+  const parts = clean.split(':');
+  if (parts.length < 4) return false;
+  // 对比前4组（左补零至4位后比较）
+  for (let i = 0; i < 4; i++) {
+    const a = parts[i].padStart(4, '0');
+    const b = COMPANY_PREFIX[i];
+    if (a !== b) return false;
+  }
+  return true;
+}
+
+// 工具：IP 检查
+// clientIpFromBody: 前端通过 WebRTC 采集的本地 IPv6（可选），优先用于公司网络判断
+function checkIp(req: AuthRequest, clientIpFromBody?: string): { ip: string; allowed: boolean; error?: string } {
+  const serverSideIp =
     (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
     req.socket.remoteAddress ||
     '';
-  const ip = clientIp.replace('::ffff:', '');
-  // TODO: IP 限制暂时关闭，后续开启时删除此行并还原下方注释代码
-  return { ip, allowed: true };
-  /* 原始 IP 校验逻辑（待后续启用）
-  const setting = db.prepare("SELECT value FROM settings WHERE key = 'allowed_ip_ranges'").get() as any;
-  let allowedRanges: string[] = [];
-  try { allowedRanges = JSON.parse(setting?.value || '[]'); } catch {}
-  const isLocalhost = ip === '127.0.0.1' || ip === '::1' || ip === 'localhost';
-  if (!isLocalhost && allowedRanges.length > 0 && !isIpInRanges(ip, allowedRanges)) {
-    return { ip, allowed: false, error: `当前 IP（${ip}）不在允许的办公室网络内，无法打卡` };
+  const serverIp = serverSideIp.replace('::ffff:', '');
+
+  // 优先用前端 WebRTC 上报的本地 IPv6 做公司网络判断
+  if (clientIpFromBody && isCompanyIPv6(clientIpFromBody)) {
+    return { ip: clientIpFromBody, allowed: true };
   }
-  return { ip, allowed: true };
-  */
+
+  // 兜底：服务端 IP 也尝试匹配（未来服务器支持 IPv6 时可用）
+  if (isCompanyIPv6(serverIp)) {
+    return { ip: serverIp, allowed: true };
+  }
+
+  // 没有检测到公司 Wi-Fi IPv6，拒绝打卡
+  return {
+    ip: clientIpFromBody || serverIp,
+    allowed: false,
+    error: '未检测到公司 Wi-Fi 网络，请连接公司 Wi-Fi 后再打卡',
+  };
 }
 
 // ─── 员工打卡（多班次）────────────────────────────────────────────────────────
 router.post('/checkin', authMiddleware, (req: AuthRequest, res: Response) => {
   const userId = req.user!.id;
-  const { shiftOverride } = req.body; // 可选：管理员手动指定班次
+  const { shiftOverride, clientIp } = req.body; // clientIp: 前端 WebRTC 采集的本地 IPv6
 
-  const ipResult = checkIp(req);
+  const ipResult = checkIp(req, clientIp);
   if (!ipResult.allowed) {
     return res.status(403).json({ error: ipResult.error });
   }
@@ -164,7 +190,8 @@ router.post('/temporary', authMiddleware, (req: AuthRequest, res: Response) => {
     return res.status(400).json({ error: '请填写临时上播原因' });
   }
 
-  const ipResult = checkIp(req);
+  const { clientIp: tempClientIp } = req.body;
+  const ipResult = checkIp(req, tempClientIp);
   if (!ipResult.allowed) {
     return res.status(403).json({ error: ipResult.error });
   }

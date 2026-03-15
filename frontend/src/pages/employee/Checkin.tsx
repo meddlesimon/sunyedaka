@@ -28,6 +28,50 @@ async function callGeminiAI(prompt: string): Promise<string> {
   return json.choices?.[0]?.message?.content?.trim() || '祝您工作愉快！';
 }
 
+// 通过 WebRTC 采集本地所有 IPv6 地址（不走任何代理，能拿到真实网卡 IP）
+async function getLocalIPv6Addresses(): Promise<string[]> {
+  return new Promise((resolve) => {
+    const results: string[] = [];
+    let resolved = false;
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      pc.createDataChannel('probe');
+      pc.createOffer()
+        .then((offer) => pc.setLocalDescription(offer))
+        .catch(() => { if (!resolved) { resolved = true; resolve([]); } });
+
+      pc.onicecandidate = (e) => {
+        if (!e.candidate) {
+          // ICE 收集结束
+          if (!resolved) { resolved = true; pc.close(); resolve(results); }
+          return;
+        }
+        // 从 candidate 字符串提取 IP
+        // 格式: "candidate:xxx x x udp xxx IP PORT typ host ..."
+        const parts = e.candidate.candidate.split(' ');
+        if (parts.length >= 5) {
+          const ip = parts[4];
+          // 只收集 IPv6（含冒号且不是内部映射地址）
+          if (ip.includes(':') && !results.includes(ip)) {
+            results.push(ip);
+          }
+        }
+      };
+
+      // 超时保底 3 秒
+      setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          try { pc.close(); } catch {}
+          resolve(results);
+        }
+      }, 3000);
+    } catch {
+      if (!resolved) { resolved = true; resolve([]); }
+    }
+  });
+}
+
 interface ShiftItem {
   shift: string;
   record: any | null;
@@ -111,7 +155,11 @@ export default function EmployeeCheckin() {
     // 在发起请求前先记录当前班次列表顺序，避免 load() 后 state 异步问题
     const shiftListSnapshot = shiftStatus.map((s) => s.shift);
     try {
-      const { data } = await api.post('/attendance/checkin', { shiftOverride: shift });
+      // WebRTC 采集本地 IPv6，用于公司 Wi-Fi 网络判断
+      const localIPv6List = await getLocalIPv6Addresses();
+      // 取第一个（通常是主网卡地址），全部传给后端选最合适的
+      const clientIp = localIPv6List[0] || undefined;
+      const { data } = await api.post('/attendance/checkin', { shiftOverride: shift, clientIp });
       await load();
       const name = user?.name || '同学';
 
@@ -218,7 +266,9 @@ export default function EmployeeCheckin() {
     if (!tempReason.trim()) return;
     setSubmittingTemp(true);
     try {
-      await api.post('/attendance/temporary', { reason: tempReason.trim() });
+      const localIPv6List = await getLocalIPv6Addresses();
+      const clientIp = localIPv6List[0] || undefined;
+      await api.post('/attendance/temporary', { reason: tempReason.trim(), clientIp });
       setTempModal(false);
       setTempReason('');
       await load();
