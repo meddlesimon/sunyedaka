@@ -5,7 +5,7 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { CheckCircle, Clock, AlertCircle, Lock, X, Zap } from 'lucide-react';
 
-const GEMINI_API_KEY = 'import.meta.env.VITE_AI_API_KEY || ''';
+const GEMINI_API_KEY = import.meta.env.VITE_AI_API_KEY || '';
 const GEMINI_BASE_URL = 'https://cn2us02.opapi.win';
 const GEMINI_MODEL = 'gemini-3.1-flash-lite-preview';
 
