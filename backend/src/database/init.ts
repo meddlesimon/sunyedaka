@@ -111,6 +111,22 @@ export function initDatabase() {
     );
   }
 
+  // 初始化默认 Wi-Fi 白名单（若未配置则写入初始值，可在管理端修改）
+  const existingWifiSsids = db.prepare("SELECT key FROM settings WHERE key = 'allowed_wifi_ssids'").get();
+  if (!existingWifiSsids) {
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(
+      'allowed_wifi_ssids',
+      JSON.stringify(['BypassTONG_5G'])
+    );
+  }
+  const existingWifiBssids = db.prepare("SELECT key FROM settings WHERE key = 'allowed_wifi_bssids'").get();
+  if (!existingWifiBssids) {
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(
+      'allowed_wifi_bssids',
+      JSON.stringify(['0a:23:5b:9c:d6:50'])
+    );
+  }
+
   // 初始化管理员账号（强制确保正确账号存在）
   const ADMIN_USERNAME = '18611979493';
   const ADMIN_PASSWORD = '230101';

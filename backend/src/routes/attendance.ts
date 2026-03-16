@@ -1,7 +1,6 @@
 import { Router, Response } from 'express';
 import { db } from '../database/init';
 import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
-import { isIpInRanges } from '../utils/ip';
 import * as XLSX from 'xlsx';
 
 const router = Router();
@@ -68,61 +67,55 @@ function findNearestShift(shiftTimes: string[], now: Date): { shift: string; isL
   return best ? { shift: best.shift, isLate: best.isLate } : null;
 }
 
-// 工具：校验 IPv6 地址是否属于公司 Wi-Fi（前 64 位匹配 240e:37d:2176:35ae）
-function isCompanyIPv6(ip: string): boolean {
-  // 公司 IPv6 前缀（前4组），允许各组补零后对比
-  const COMPANY_PREFIX = ['240e', '037d', '2176', '35ae'];
-  const lower = ip.toLowerCase().trim();
-  // 仅处理完整 IPv6（含冒号），跳过 IPv4
-  if (!lower.includes(':')) return false;
-  // 去掉可能的 [] 包裹（如 [::1]）
-  const clean = lower.replace(/^\[|\]$/g, '');
-  const parts = clean.split(':');
-  if (parts.length < 4) return false;
-  // 对比前4组（左补零至4位后比较）
-  for (let i = 0; i < 4; i++) {
-    const a = parts[i].padStart(4, '0');
-    const b = COMPANY_PREFIX[i];
-    if (a !== b) return false;
-  }
-  return true;
+// 工具：校验 Wi-Fi SSID / BSSID 是否在允许列表内
+function isWifiAllowed(ssid?: string, bssid?: string): boolean {
+  let allowedSsids: string[] = [];
+  let allowedBssids: string[] = [];
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'allowed_wifi_ssids'").get() as any;
+    if (row) allowedSsids = JSON.parse(row.value) || [];
+  } catch {}
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'allowed_wifi_bssids'").get() as any;
+    if (row) allowedBssids = JSON.parse(row.value) || [];
+  } catch {}
+
+  // 两个列表都为空时，视为未配置，放行所有（初始状态保持可用）
+  if (allowedSsids.length === 0 && allowedBssids.length === 0) return true;
+
+  if (ssid && allowedSsids.some((s) => s.trim().toLowerCase() === ssid.trim().toLowerCase())) return true;
+  if (bssid && allowedBssids.some((b) => b.trim().toLowerCase() === bssid.trim().toLowerCase())) return true;
+  return false;
 }
 
-// 工具：IP 检查
-// clientIpFromBody: 前端通过 WebRTC 采集的本地 IPv6（可选），优先用于公司网络判断
-function checkIp(req: AuthRequest, clientIpFromBody?: string): { ip: string; allowed: boolean; error?: string } {
-  const serverSideIp =
-    (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-    req.socket.remoteAddress ||
-    '';
-  const serverIp = serverSideIp.replace('::ffff:', '');
-
-  // 优先用前端 WebRTC 上报的本地 IPv6 做公司网络判断
-  if (clientIpFromBody && isCompanyIPv6(clientIpFromBody)) {
-    return { ip: clientIpFromBody, allowed: true };
+// 工具：Wi-Fi 检查（取代原 IP 检查）
+function checkWifi(wifiSSID?: string, wifiBSSID?: string): { allowed: boolean; label: string; error?: string } {
+  const label = wifiSSID || wifiBSSID || '未知';
+  if (!wifiSSID && !wifiBSSID) {
+    return {
+      allowed: false,
+      label,
+      error: '未获取到 Wi-Fi 信息，请在飞书中打开打卡页面并授权位置权限',
+    };
   }
-
-  // 兜底：服务端 IP 也尝试匹配（未来服务器支持 IPv6 时可用）
-  if (isCompanyIPv6(serverIp)) {
-    return { ip: serverIp, allowed: true };
+  if (!isWifiAllowed(wifiSSID, wifiBSSID)) {
+    return {
+      allowed: false,
+      label,
+      error: `未检测到公司 Wi-Fi 网络（当前: ${label}），请连接公司 Wi-Fi 后再打卡`,
+    };
   }
-
-  // 没有检测到公司 Wi-Fi IPv6，拒绝打卡
-  return {
-    ip: clientIpFromBody || serverIp,
-    allowed: false,
-    error: '未检测到公司 Wi-Fi 网络，请连接公司 Wi-Fi 后再打卡',
-  };
+  return { allowed: true, label };
 }
 
 // ─── 员工打卡（多班次）────────────────────────────────────────────────────────
 router.post('/checkin', authMiddleware, (req: AuthRequest, res: Response) => {
   const userId = req.user!.id;
-  const { shiftOverride, clientIp } = req.body; // clientIp: 前端 WebRTC 采集的本地 IPv6
+  const { shiftOverride, wifiSSID, wifiBSSID } = req.body;
 
-  const ipResult = checkIp(req, clientIp);
-  if (!ipResult.allowed) {
-    return res.status(403).json({ error: ipResult.error });
+  const wifiResult = checkWifi(wifiSSID, wifiBSSID);
+  if (!wifiResult.allowed) {
+    return res.status(403).json({ error: wifiResult.error });
   }
 
   const today = getToday();
@@ -168,13 +161,13 @@ router.post('/checkin', authMiddleware, (req: AuthRequest, res: Response) => {
   const status = isLate ? 'late' : 'normal';
   const result = db.prepare(
     'INSERT INTO attendance_records (user_id, date, checkin_at, status, ip_address, shift_time, is_temporary) VALUES (?, ?, ?, ?, ?, ?, 0)'
-  ).run(userId, today, formatBeijingTime(now), status, ipResult.ip, targetShift) as any;
+  ).run(userId, today, formatBeijingTime(now), status, wifiResult.label, targetShift) as any;
 
   res.json({
     success: true,
     status,
     checkin_at: formatBeijingTime(now),
-    ip: ipResult.ip,
+    ip: wifiResult.label,
     shift_time: targetShift,
     record_id: result.lastInsertRowid,
     isLate,
@@ -190,10 +183,10 @@ router.post('/temporary', authMiddleware, (req: AuthRequest, res: Response) => {
     return res.status(400).json({ error: '请填写临时上播原因' });
   }
 
-  const { clientIp: tempClientIp } = req.body;
-  const ipResult = checkIp(req, tempClientIp);
-  if (!ipResult.allowed) {
-    return res.status(403).json({ error: ipResult.error });
+  const { wifiSSID: tempWifiSSID, wifiBSSID: tempWifiBSSID } = req.body;
+  const wifiResult = checkWifi(tempWifiSSID, tempWifiBSSID);
+  if (!wifiResult.allowed) {
+    return res.status(403).json({ error: wifiResult.error });
   }
 
   const now = getBeijingDate();
@@ -203,7 +196,7 @@ router.post('/temporary', authMiddleware, (req: AuthRequest, res: Response) => {
 
   const result = db.prepare(
     'INSERT INTO attendance_records (user_id, date, checkin_at, status, ip_address, shift_time, is_temporary, temporary_reason) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
-  ).run(userId, today, formatBeijingTime(now), 'normal', ipResult.ip, tempShift, reason.trim()) as any;
+  ).run(userId, today, formatBeijingTime(now), 'normal', wifiResult.label, tempShift, reason.trim()) as any;
 
   res.json({
     success: true,
