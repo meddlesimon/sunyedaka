@@ -28,75 +28,78 @@ async function callGeminiAI(prompt: string): Promise<string> {
   return json.choices?.[0]?.message?.content?.trim() || '祝您工作愉快！';
 }
 
-// 全局保存鉴权就绪 Promise，避免重复初始化
-let feishuReadyPromise: Promise<void> | null = null;
+// 全局缓存已采集的 IPv6 地址（避免每次打卡都重新采集）
+let cachedIpv6List: string[] | null = null;
+let cacheTimestamp = 0;
+const CACHE_TTL = 60000; // 缓存 60 秒
 
-// 飞书 JSAPI 鉴权（页面加载时调用一次，返回 ready Promise）
-function initFeishuJsapi(url: string): Promise<void> {
-  if (feishuReadyPromise) return feishuReadyPromise;
-  feishuReadyPromise = new Promise<void>((resolve) => {
-    try {
-      const isFeishu = /Lark|Feishu/i.test(navigator.userAgent);
-      if (!isFeishu || typeof (window as any).lark === 'undefined') {
-        resolve();
-        return;
-      }
-      const lark = (window as any).lark;
-
-      // ready / error 回调是鉴权完成的标志
-      lark.ready(() => resolve());
-      lark.error(() => resolve()); // 鉴权失败也 resolve，不阻断打卡流程
-
-      fetch(`/api/feishu/jsapi-signature?url=${encodeURIComponent(url)}`)
-        .then((r) => r.json())
-        .then((data) => {
-          lark.config({
-            appId: data.appId,
-            timestamp: data.timestamp,
-            nonceStr: data.nonceStr,
-            signature: data.signature,
-            jsApiList: ['device.wifi.getConnectedWifi'],
-          });
-        })
-        .catch(() => resolve()); // 网络失败也 resolve
-    } catch {
-      resolve();
-    }
-  });
-  return feishuReadyPromise;
+// 通过第三方 API 获取公网 IPv6
+async function fetchPublicIPv6(): Promise<string | null> {
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch('https://api6.ipify.org?format=json', { signal: controller.signal });
+    clearTimeout(timeout);
+    const data = await res.json();
+    if (data.ip && data.ip.includes(':')) return data.ip;
+  } catch { }
+  return null;
 }
 
-// 通过飞书 JSAPI 获取当前连接的 Wi-Fi 信息
-// 返回 { ssid, bssid } 或 null（不在飞书环境/未授权/获取失败）
-async function getFeishuWifi(): Promise<{ ssid: string; bssid: string } | null> {
-  // 先等鉴权就绪
-  await initFeishuJsapi(window.location.href);
-
+// 通过 WebRTC STUN 采集本地 IPv6
+function collectWebRTCIPs(): Promise<string[]> {
   return new Promise((resolve) => {
-    const isFeishu = /Lark|Feishu/i.test(navigator.userAgent);
-    if (!isFeishu || typeof (window as any).lark === 'undefined') {
-      resolve(null);
-      return;
-    }
-    const lark = (window as any).lark;
-    // 超时保底 5 秒
-    const timer = setTimeout(() => resolve(null), 5000);
-    lark.device.wifi.getConnectedWifi({
-      success(res: any) {
-        clearTimeout(timer);
-        if (res.errcode === 0 && res.data) {
-          resolve({ ssid: res.data.ssid || '', bssid: res.data.bssid || '' });
-        } else {
-          resolve(null);
+    const ips = new Set<string>();
+    let closed = false;
+    try {
+      const pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+        ],
+      });
+      pc.createDataChannel('');
+      pc.onicecandidate = (e) => {
+        if (!e.candidate) {
+          if (!closed) { closed = true; pc.close(); resolve(Array.from(ips)); }
+          return;
         }
-      },
-      fail(err: any) {
-        clearTimeout(timer);
-        console.warn('[feishu] getConnectedWifi fail:', err?.errMsg || err);
-        resolve(null);
-      },
-    });
+        const parts = e.candidate.candidate.split(' ');
+        const ip = parts[4];
+        if (ip && ip.includes(':') && !ip.endsWith('.local') && ip !== '::1') {
+          ips.add(ip);
+        }
+      };
+      pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => resolve([]));
+      setTimeout(() => { if (!closed) { closed = true; pc.close(); resolve(Array.from(ips)); } }, 5000);
+    } catch {
+      resolve([]);
+    }
   });
+}
+
+// 综合采集 IPv6 地址（带缓存）
+async function collectIpv6Addresses(): Promise<string[]> {
+  const now = Date.now();
+  if (cachedIpv6List && now - cacheTimestamp < CACHE_TTL) {
+    return cachedIpv6List;
+  }
+
+  // 并行采集
+  const [publicIp, webrtcIps] = await Promise.all([
+    fetchPublicIPv6(),
+    collectWebRTCIPs(),
+  ]);
+
+  const result: string[] = [];
+  if (publicIp) result.push(publicIp);
+  for (const ip of webrtcIps) {
+    if (!result.includes(ip)) result.push(ip);
+  }
+
+  cachedIpv6List = result;
+  cacheTimestamp = now;
+  return result;
 }
 
 interface ShiftItem {
@@ -170,30 +173,23 @@ export default function EmployeeCheckin() {
       const { data } = await api.get('/attendance/today');
       setShiftStatus(data.shiftStatus || []);
       setTemporaryRecords(data.temporaryRecords || []);
-    } catch {}
+    } catch { }
     setLoading(false);
   };
 
   useEffect(() => { load(); }, []);
-
-  // 飞书 JSAPI 鉴权（只在飞书环境内执行）
-  useEffect(() => {
-    initFeishuJsapi(window.location.href);
-  }, []);
 
   const handleCheckin = async (shift: string) => {
     setError('');
     setCheckingShift(shift);
     // 在发起请求前先记录当前班次列表顺序，避免 load() 后 state 异步问题
     const shiftListSnapshot = shiftStatus.map((s) => s.shift);
-    let wifiInfo: { ssid: string; bssid: string } | null = null;
     try {
-      // 飞书 JSAPI 获取当前 Wi-Fi 信息
-      wifiInfo = await getFeishuWifi();
+      // 采集 IPv6 地址用于网络验证
+      const ipv6List = await collectIpv6Addresses();
       const { data } = await api.post('/attendance/checkin', {
         shiftOverride: shift,
-        wifiSSID: wifiInfo?.ssid,
-        wifiBSSID: wifiInfo?.bssid,
+        ipv6List,
       });
       await load();
       const name = user?.name || '同学';
@@ -253,10 +249,7 @@ export default function EmployeeCheckin() {
       }
     } catch (e: any) {
       const backendError = e.response?.data?.error || '打卡失败，请稍后重试';
-      const wifiDiag = wifiInfo
-        ? `【诊断】Wi-Fi: ${wifiInfo.ssid} (${wifiInfo.bssid})`
-        : '【诊断】未获取到 Wi-Fi 信息，请确保在飞书中打开并授权位置权限';
-      setError(backendError + '\n' + wifiDiag);
+      setError(backendError);
     } finally {
       setCheckingShift(null);
     }
@@ -304,13 +297,12 @@ export default function EmployeeCheckin() {
   const handleTempCheckin = async () => {
     if (!tempReason.trim()) return;
     setSubmittingTemp(true);
-    let wifiInfo: { ssid: string; bssid: string } | null = null;
     try {
-      wifiInfo = await getFeishuWifi();
+      // 采集 IPv6 地址用于网络验证
+      const ipv6List = await collectIpv6Addresses();
       await api.post('/attendance/temporary', {
         reason: tempReason.trim(),
-        wifiSSID: wifiInfo?.ssid,
-        wifiBSSID: wifiInfo?.bssid,
+        ipv6List,
       });
       setTempModal(false);
       setTempReason('');
@@ -320,10 +312,7 @@ export default function EmployeeCheckin() {
       await showAiModal('临时上播打卡成功 ⚡', '⚡', prompt);
     } catch (e: any) {
       const backendError = e.response?.data?.error || '临时打卡失败';
-      const wifiDiag = wifiInfo
-        ? `【诊断】Wi-Fi: ${wifiInfo.ssid} (${wifiInfo.bssid})`
-        : '【诊断】未获取到 Wi-Fi 信息，请确保在飞书中打开并授权位置权限';
-      setError(backendError + '\n' + wifiDiag);
+      setError(backendError);
     } finally {
       setSubmittingTemp(false);
     }
@@ -384,15 +373,14 @@ export default function EmployeeCheckin() {
               return (
                 <div
                   key={shift}
-                  className={`flex items-center justify-between rounded-xl px-4 py-3 border ${
-                    isDone
+                  className={`flex items-center justify-between rounded-xl px-4 py-3 border ${isDone
                       ? isLate
                         ? 'bg-yellow-50 border-yellow-200'
                         : 'bg-green-50 border-green-200'
                       : canCheckin
-                      ? 'bg-blue-50 border-blue-200'
-                      : 'bg-gray-50 border-gray-200'
-                  }`}
+                        ? 'bg-blue-50 border-blue-200'
+                        : 'bg-gray-50 border-gray-200'
+                    }`}
                 >
                   <div className="flex items-center gap-3">
                     {isDone ? (

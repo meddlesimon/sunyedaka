@@ -26,12 +26,12 @@ COPY --from=backend-builder /app/backend/node_modules ./node_modules
 COPY --from=backend-builder /app/backend/dist ./dist
 COPY --from=backend-builder /app/backend/frontend-dist ./frontend-dist
 
-ENV PORT=8082
+ENV PORT=8084
 ENV NODE_ENV=production
 ENV DATA_DIR=/app/data
 
 RUN mkdir -p /app/data
 
-EXPOSE 8082
+EXPOSE 8084
 
 CMD ["node", "dist/app.js"]

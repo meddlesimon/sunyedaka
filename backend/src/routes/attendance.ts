@@ -67,55 +67,68 @@ function findNearestShift(shiftTimes: string[], now: Date): { shift: string; isL
   return best ? { shift: best.shift, isLate: best.isLate } : null;
 }
 
-// 工具：校验 Wi-Fi SSID / BSSID 是否在允许列表内
-function isWifiAllowed(ssid?: string, bssid?: string): boolean {
-  let allowedSsids: string[] = [];
-  let allowedBssids: string[] = [];
+// 工具：获取 IPv6 前缀白名单
+function getAllowedIpv6Prefixes(): string[] {
   try {
-    const row = db.prepare("SELECT value FROM settings WHERE key = 'allowed_wifi_ssids'").get() as any;
-    if (row) allowedSsids = JSON.parse(row.value) || [];
-  } catch {}
-  try {
-    const row = db.prepare("SELECT value FROM settings WHERE key = 'allowed_wifi_bssids'").get() as any;
-    if (row) allowedBssids = JSON.parse(row.value) || [];
-  } catch {}
-
-  // 两个列表都为空时，视为未配置，放行所有（初始状态保持可用）
-  if (allowedSsids.length === 0 && allowedBssids.length === 0) return true;
-
-  if (ssid && allowedSsids.some((s) => s.trim().toLowerCase() === ssid.trim().toLowerCase())) return true;
-  if (bssid && allowedBssids.some((b) => b.trim().toLowerCase() === bssid.trim().toLowerCase())) return true;
-  return false;
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'allowed_ipv6_prefixes'").get() as any;
+    if (row) return JSON.parse(row.value) || [];
+  } catch { }
+  return [];
 }
 
-// 工具：Wi-Fi 检查（取代原 IP 检查）
-function checkWifi(wifiSSID?: string, wifiBSSID?: string): { allowed: boolean; label: string; error?: string } {
-  const label = wifiSSID || wifiBSSID || '未知';
-  if (!wifiSSID && !wifiBSSID) {
-    return {
-      allowed: false,
-      label,
-      error: '未获取到 Wi-Fi 信息，请在飞书中打开打卡页面并授权位置权限',
-    };
+// 工具：判断 IPv6 地址是否匹配任一允许的前缀
+function isIpv6Allowed(ipv6: string, allowedPrefixes: string[]): boolean {
+  const lower = ipv6.toLowerCase();
+  return allowedPrefixes.some(prefix => lower.startsWith(prefix.toLowerCase()));
+}
+
+// 工具：网络验证（IPv6 前缀匹配）
+// clientIp: 服务端看到的客户端 IP
+// ipv6List: 前端通过 WebRTC / 第三方 API 采集的 IPv6 地址列表
+function checkNetwork(clientIp: string, ipv6List: string[]): { allowed: boolean; matchedIp: string; error?: string } {
+  const allowedPrefixes = getAllowedIpv6Prefixes();
+
+  // 如果未配置任何前缀，放行所有（初始状态保持可用）
+  if (allowedPrefixes.length === 0) {
+    return { allowed: true, matchedIp: clientIp || '未知' };
   }
-  if (!isWifiAllowed(wifiSSID, wifiBSSID)) {
-    return {
-      allowed: false,
-      label,
-      error: `未检测到公司 Wi-Fi 网络（当前: ${label}），请连接公司 Wi-Fi 后再打卡`,
-    };
+
+  // 1. 先检查服务端看到的客户端 IP
+  const cleanClientIp = clientIp.replace('::ffff:', '');
+  if (cleanClientIp.includes(':') && isIpv6Allowed(cleanClientIp, allowedPrefixes)) {
+    return { allowed: true, matchedIp: cleanClientIp };
   }
-  return { allowed: true, label };
+
+  // 2. 再检查前端提交的 IPv6 列表
+  for (const ipv6 of ipv6List) {
+    if (ipv6 && ipv6.includes(':') && isIpv6Allowed(ipv6, allowedPrefixes)) {
+      return { allowed: true, matchedIp: ipv6 };
+    }
+  }
+
+  // 3. 全部不匹配
+  const triedIps = [cleanClientIp, ...ipv6List].filter(Boolean).join(', ') || '无';
+  return {
+    allowed: false,
+    matchedIp: '',
+    error: `未检测到公司网络，请连接公司 Wi-Fi 后再打卡（已检测IP: ${triedIps}）`,
+  };
 }
 
 // ─── 员工打卡（多班次）────────────────────────────────────────────────────────
 router.post('/checkin', authMiddleware, (req: AuthRequest, res: Response) => {
   const userId = req.user!.id;
-  const { shiftOverride, wifiSSID, wifiBSSID } = req.body;
+  const { shiftOverride, ipv6List = [] } = req.body;
 
-  const wifiResult = checkWifi(wifiSSID, wifiBSSID);
-  if (!wifiResult.allowed) {
-    return res.status(403).json({ error: wifiResult.error });
+  // 获取服务端看到的客户端 IP
+  const clientIp =
+    (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+    req.socket.remoteAddress ||
+    '';
+
+  const networkResult = checkNetwork(clientIp, ipv6List);
+  if (!networkResult.allowed) {
+    return res.status(403).json({ error: networkResult.error });
   }
 
   const today = getToday();
@@ -161,13 +174,13 @@ router.post('/checkin', authMiddleware, (req: AuthRequest, res: Response) => {
   const status = isLate ? 'late' : 'normal';
   const result = db.prepare(
     'INSERT INTO attendance_records (user_id, date, checkin_at, status, ip_address, shift_time, is_temporary) VALUES (?, ?, ?, ?, ?, ?, 0)'
-  ).run(userId, today, formatBeijingTime(now), status, wifiResult.label, targetShift) as any;
+  ).run(userId, today, formatBeijingTime(now), status, networkResult.matchedIp, targetShift) as any;
 
   res.json({
     success: true,
     status,
     checkin_at: formatBeijingTime(now),
-    ip: wifiResult.label,
+    ip: networkResult.matchedIp,
     shift_time: targetShift,
     record_id: result.lastInsertRowid,
     isLate,
@@ -177,16 +190,21 @@ router.post('/checkin', authMiddleware, (req: AuthRequest, res: Response) => {
 // ─── 临时上播打卡 ─────────────────────────────────────────────────────────────
 router.post('/temporary', authMiddleware, (req: AuthRequest, res: Response) => {
   const userId = req.user!.id;
-  const { reason } = req.body;
+  const { reason, ipv6List = [] } = req.body;
 
   if (!reason || !reason.trim()) {
     return res.status(400).json({ error: '请填写临时上播原因' });
   }
 
-  const { wifiSSID: tempWifiSSID, wifiBSSID: tempWifiBSSID } = req.body;
-  const wifiResult = checkWifi(tempWifiSSID, tempWifiBSSID);
-  if (!wifiResult.allowed) {
-    return res.status(403).json({ error: wifiResult.error });
+  // 获取服务端看到的客户端 IP
+  const clientIp =
+    (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+    req.socket.remoteAddress ||
+    '';
+
+  const networkResult = checkNetwork(clientIp, ipv6List);
+  if (!networkResult.allowed) {
+    return res.status(403).json({ error: networkResult.error });
   }
 
   const now = getBeijingDate();
@@ -196,7 +214,7 @@ router.post('/temporary', authMiddleware, (req: AuthRequest, res: Response) => {
 
   const result = db.prepare(
     'INSERT INTO attendance_records (user_id, date, checkin_at, status, ip_address, shift_time, is_temporary, temporary_reason) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
-  ).run(userId, today, formatBeijingTime(now), 'normal', wifiResult.label, tempShift, reason.trim()) as any;
+  ).run(userId, today, formatBeijingTime(now), 'normal', networkResult.matchedIp, tempShift, reason.trim()) as any;
 
   res.json({
     success: true,

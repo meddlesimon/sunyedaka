@@ -9,7 +9,7 @@ const router = Router();
 router.get('/', authMiddleware, adminOnly, (_req: AuthRequest, res: Response) => {
   const employees = db
     .prepare(
-      "SELECT id, username, name, role, checkin_time, shift_times, created_at FROM users WHERE role = 'employee' ORDER BY created_at DESC"
+      "SELECT id, username, name, role, checkin_time, shift_times, wechat_openid, created_at FROM users WHERE role = 'employee' ORDER BY created_at DESC"
     )
     .all();
   res.json(employees);

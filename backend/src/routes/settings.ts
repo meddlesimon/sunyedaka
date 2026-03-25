@@ -56,4 +56,25 @@ router.put('/wifi', authMiddleware, adminOnly, (req: AuthRequest, res: Response)
   res.json({ success: true, ssids, bssids });
 });
 
+// 获取 IPv6 前缀白名单
+router.get('/ipv6-prefixes', authMiddleware, adminOnly, (_req: AuthRequest, res: Response) => {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'allowed_ipv6_prefixes'").get() as any;
+  res.json({
+    prefixes: row ? JSON.parse(row.value) : [],
+  });
+});
+
+// 更新 IPv6 前缀白名单
+router.put('/ipv6-prefixes', authMiddleware, adminOnly, (req: AuthRequest, res: Response) => {
+  const { prefixes } = req.body;
+  if (!Array.isArray(prefixes)) {
+    return res.status(400).json({ error: 'prefixes 必须是数组' });
+  }
+  db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
+    'allowed_ipv6_prefixes',
+    JSON.stringify(prefixes.map((p: string) => p.trim().toLowerCase()))
+  );
+  res.json({ success: true, prefixes });
+});
+
 export default router;

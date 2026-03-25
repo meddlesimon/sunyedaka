@@ -11,6 +11,7 @@ import EmployeeHistory from './pages/employee/History';
 import AdminLayout from './components/shared/AdminLayout';
 import EmployeeLayout from './components/shared/EmployeeLayout';
 import AIHealth from './pages/AIHealth';
+import WechatEntry from './pages/employee/WechatEntry';
 
 function ProtectedAdmin({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -23,7 +24,7 @@ function ProtectedAdmin({ children }: { children: React.ReactNode }) {
 function ProtectedEmployee({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return null;
-  if (!user) return <Navigate to="/employee/login" replace />;
+  if (!user) return <Navigate to="/wechat-entry" replace />;
   return <>{children}</>;
 }
 
@@ -32,7 +33,8 @@ export default function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<Navigate to="/employee/login" replace />} />
+          <Route path="/" element={<Navigate to="/wechat-entry" replace />} />
+          <Route path="/wechat-entry" element={<WechatEntry />} />
           <Route path="/ai-health" element={<AIHealth />} />
 
           {/* 管理员 */}

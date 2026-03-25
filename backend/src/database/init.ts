@@ -60,18 +60,27 @@ export function initDatabase() {
   // 迁移：给旧 attendance_records 表添加新字段（如果不存在）
   try {
     db.exec(`ALTER TABLE attendance_records ADD COLUMN shift_time TEXT DEFAULT ''`);
-  } catch (_) {}
+  } catch (_) { }
   try {
     db.exec(`ALTER TABLE attendance_records ADD COLUMN is_temporary INTEGER DEFAULT 0`);
-  } catch (_) {}
+  } catch (_) { }
   try {
     db.exec(`ALTER TABLE attendance_records ADD COLUMN temporary_reason TEXT DEFAULT ''`);
-  } catch (_) {}
+  } catch (_) { }
 
   // 迁移：给旧 users 表添加 shift_times 字段
   try {
     db.exec(`ALTER TABLE users ADD COLUMN shift_times TEXT DEFAULT '[]'`);
-  } catch (_) {}
+  } catch (_) { }
+
+  // 迁移：给 users 表添加 wechat_openid 字段（微信 OpenID 绑定）
+  try {
+    db.exec(`ALTER TABLE users ADD COLUMN wechat_openid TEXT`);
+  } catch (_) { }
+  // 创建索引加速 openid 查询
+  try {
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_users_wechat_openid ON users(wechat_openid)`);
+  } catch (_) { }
 
   // 迁移：旧的 UNIQUE(user_id, date) 约束在 SQLite 中无法直接删除
   // 通过创建新表、迁移数据、重命名来处理（只有在旧约束存在时才做）
@@ -124,6 +133,15 @@ export function initDatabase() {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(
       'allowed_wifi_bssids',
       JSON.stringify(['0a:23:5b:9c:d6:50'])
+    );
+  }
+
+  // 初始化默认 IPv6 前缀白名单（用于微信打卡时的网络验证）
+  const existingIpv6Prefixes = db.prepare("SELECT key FROM settings WHERE key = 'allowed_ipv6_prefixes'").get();
+  if (!existingIpv6Prefixes) {
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(
+      'allowed_ipv6_prefixes',
+      JSON.stringify(['240e:37d:2137:a4ba'])
     );
   }
 
