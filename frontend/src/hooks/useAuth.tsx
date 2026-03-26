@@ -4,7 +4,7 @@ interface User {
   id: number;
   username: string;
   name: string;
-  role: 'admin' | 'employee';
+  role: 'admin' | 'superadmin' | 'employee';
 }
 
 interface AuthContextValue {

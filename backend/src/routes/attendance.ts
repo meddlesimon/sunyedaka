@@ -131,6 +131,23 @@ router.post('/checkin', authMiddleware, (req: AuthRequest, res: Response) => {
     return res.status(403).json({ error: networkResult.error });
   }
 
+  // ── 微信 OpenID 身份校验（防代打卡）──
+  const { openid } = req.body;
+  if (!openid) {
+    return res.status(403).json({ error: '请在微信中打开打卡页面' });
+  }
+  const userForOpenid = db.prepare('SELECT wechat_openid FROM users WHERE id = ?').get(userId) as any;
+  if (userForOpenid?.wechat_openid) {
+    // 已绑定过 → 校验是否一致
+    if (userForOpenid.wechat_openid !== openid) {
+      return res.status(403).json({ error: '请使用本人微信打卡，不允许代打卡' });
+    }
+  } else {
+    // 首次打卡 → 自动绑定该微信号
+    db.prepare('UPDATE users SET wechat_openid = ? WHERE id = ?').run(openid, userId);
+    console.log(`[OpenID自动绑定] user_id=${userId} openid=${openid}`);
+  }
+
   const today = getToday();
   const now = getBeijingDate();
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../../services/api';
+import { useAuth } from '../../hooks/useAuth';
 import { Plus, Pencil, Trash2, X, Clock } from 'lucide-react';
 
 interface Employee {
@@ -28,6 +29,7 @@ function parseShiftTimes(raw: string): string[] {
 }
 
 export default function AdminEmployees() {
+  const { user } = useAuth();
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
@@ -171,12 +173,14 @@ export default function AdminEmployees() {
                       >
                         <Pencil size={15} />
                       </button>
-                      <button
-                        onClick={() => handleDelete(emp.id, emp.name)}
-                        className="text-red-400 hover:text-red-600"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      {user?.role === 'superadmin' && (
+                        <button
+                          onClick={() => handleDelete(emp.id, emp.name)}
+                          className="text-red-400 hover:text-red-600"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );

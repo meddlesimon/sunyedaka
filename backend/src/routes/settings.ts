@@ -1,10 +1,10 @@
 import { Router, Response } from 'express';
 import { db } from '../database/init';
-import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
+import { authMiddleware, superAdminOnly, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 
-router.get('/', authMiddleware, adminOnly, (_req: AuthRequest, res: Response) => {
+router.get('/', authMiddleware, superAdminOnly, (_req: AuthRequest, res: Response) => {
   const rows = db.prepare('SELECT key, value FROM settings').all() as any[];
   const result: Record<string, any> = {};
   for (const row of rows) {
@@ -17,7 +17,7 @@ router.get('/', authMiddleware, adminOnly, (_req: AuthRequest, res: Response) =>
   res.json(result);
 });
 
-router.put('/ip-ranges', authMiddleware, adminOnly, (req: AuthRequest, res: Response) => {
+router.put('/ip-ranges', authMiddleware, superAdminOnly, (req: AuthRequest, res: Response) => {
   const { ranges } = req.body;
   if (!Array.isArray(ranges)) {
     return res.status(400).json({ error: 'ranges 必须是数组' });
@@ -30,7 +30,7 @@ router.put('/ip-ranges', authMiddleware, adminOnly, (req: AuthRequest, res: Resp
 });
 
 // 获取 Wi-Fi 白名单
-router.get('/wifi', authMiddleware, adminOnly, (_req: AuthRequest, res: Response) => {
+router.get('/wifi', authMiddleware, superAdminOnly, (_req: AuthRequest, res: Response) => {
   const ssidRow = db.prepare("SELECT value FROM settings WHERE key = 'allowed_wifi_ssids'").get() as any;
   const bssidRow = db.prepare("SELECT value FROM settings WHERE key = 'allowed_wifi_bssids'").get() as any;
   res.json({
@@ -40,7 +40,7 @@ router.get('/wifi', authMiddleware, adminOnly, (_req: AuthRequest, res: Response
 });
 
 // 更新 Wi-Fi 白名单
-router.put('/wifi', authMiddleware, adminOnly, (req: AuthRequest, res: Response) => {
+router.put('/wifi', authMiddleware, superAdminOnly, (req: AuthRequest, res: Response) => {
   const { ssids, bssids } = req.body;
   if (!Array.isArray(ssids) || !Array.isArray(bssids)) {
     return res.status(400).json({ error: 'ssids 和 bssids 必须是数组' });
@@ -57,7 +57,7 @@ router.put('/wifi', authMiddleware, adminOnly, (req: AuthRequest, res: Response)
 });
 
 // 获取 IPv6 前缀白名单
-router.get('/ipv6-prefixes', authMiddleware, adminOnly, (_req: AuthRequest, res: Response) => {
+router.get('/ipv6-prefixes', authMiddleware, superAdminOnly, (_req: AuthRequest, res: Response) => {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'allowed_ipv6_prefixes'").get() as any;
   res.json({
     prefixes: row ? JSON.parse(row.value) : [],
@@ -65,7 +65,7 @@ router.get('/ipv6-prefixes', authMiddleware, adminOnly, (_req: AuthRequest, res:
 });
 
 // 更新 IPv6 前缀白名单
-router.put('/ipv6-prefixes', authMiddleware, adminOnly, (req: AuthRequest, res: Response) => {
+router.put('/ipv6-prefixes', authMiddleware, superAdminOnly, (req: AuthRequest, res: Response) => {
   const { prefixes } = req.body;
   if (!Array.isArray(prefixes)) {
     return res.status(400).json({ error: 'prefixes 必须是数组' });

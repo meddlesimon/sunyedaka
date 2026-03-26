@@ -25,7 +25,7 @@ export default function EmployeeLogin() {
     try {
       const { data } = await api.post('/auth/login', { username, password });
       login(data.user, data.token);
-      if (data.user.role === 'admin') {
+      if (data.user.role === 'admin' || data.user.role === 'superadmin') {
         navigate('/admin/dashboard');
       } else {
         navigate('/employee/checkin');

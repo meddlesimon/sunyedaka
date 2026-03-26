@@ -9,6 +9,12 @@ const GEMINI_API_KEY = import.meta.env.VITE_AI_API_KEY || '';
 const GEMINI_BASE_URL = 'https://cn2us02.opapi.win';
 const GEMINI_MODEL = 'gemini-3.1-flash-lite-preview';
 
+// 微信 OAuth 配置（静默获取 openid 用于防代打卡）
+const WECHAT_APPID = 'wx218dc6cca1d33a7c';
+function isWeChatBrowser(): boolean {
+  return /MicroMessenger/i.test(navigator.userAgent);
+}
+
 async function callGeminiAI(prompt: string): Promise<string> {
   const resp = await fetch(`${GEMINI_BASE_URL}/v1/chat/completions`, {
     method: 'POST',
@@ -165,7 +171,30 @@ export default function EmployeeCheckin() {
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    // 微信静默授权：获取 openid 存入 sessionStorage（整个会话只触发一次跳转）
+    if (isWeChatBrowser()) {
+      const urlParams = new URLSearchParams(window.location.search);
+      const code = urlParams.get('code');
+      if (code) {
+        // 有 code → 用它换 openid
+        window.history.replaceState({}, '', window.location.pathname); // 清掉 URL 里的 code
+        api.get(`/wechat/callback?code=${code}`)
+          .then(({ data }) => {
+            if (data.success && data.openid) {
+              sessionStorage.setItem('wechat_openid', data.openid);
+            }
+          })
+          .catch(() => {});
+      } else if (!sessionStorage.getItem('wechat_openid')) {
+        // 没有 code 也没有缓存 → 发起静默授权跳转（snsapi_base，无弹窗）
+        const redirectUri = encodeURIComponent(window.location.href.split('?')[0]);
+        const authUrl = `https://open.weixin.qq.com/connect/oauth2/authorize?appid=${WECHAT_APPID}&redirect_uri=${redirectUri}&response_type=code&scope=snsapi_base&state=checkin#wechat_redirect`;
+        window.location.href = authUrl;
+      }
+    }
+  }, []);
 
   const handleCheckin = async (shift: string) => {
     setError('');
@@ -175,9 +204,11 @@ export default function EmployeeCheckin() {
     try {
       // 采集 IPv6 地址用于网络验证
       const ipv6List = await collectIpv6Addresses();
+      const openid = sessionStorage.getItem('wechat_openid') || '';
       const { data } = await api.post('/attendance/checkin', {
         shiftOverride: shift,
         ipv6List,
+        openid,
       });
       await load();
       const name = user?.name || '同学';

@@ -18,7 +18,7 @@ export default function AdminLogin() {
     setLoading(true);
     try {
       const { data } = await api.post('/auth/login', { username: ADMIN_USERNAME, password });
-      if (data.user.role !== 'admin') {
+      if (data.user.role !== 'admin' && data.user.role !== 'superadmin') {
         setError('该账号无管理员权限');
         return;
       }

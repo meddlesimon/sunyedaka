@@ -22,8 +22,15 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
 }
 
 export function adminOnly(req: AuthRequest, res: Response, next: NextFunction) {
-  if (req.user?.role !== 'admin') {
+  if (req.user?.role !== 'admin' && req.user?.role !== 'superadmin') {
     return res.status(403).json({ error: '需要管理员权限' });
+  }
+  next();
+}
+
+export function superAdminOnly(req: AuthRequest, res: Response, next: NextFunction) {
+  if (req.user?.role !== 'superadmin') {
+    return res.status(403).json({ error: '需要超级管理员权限，此操作被拒绝' });
   }
   next();
 }

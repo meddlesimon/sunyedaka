@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { db } from '../database/init';
-import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
+import { authMiddleware, adminOnly, superAdminOnly, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 
@@ -81,7 +81,7 @@ router.put('/:id', authMiddleware, adminOnly, (req: AuthRequest, res: Response) 
 });
 
 // 删除员工（管理员）
-router.delete('/:id', authMiddleware, adminOnly, (req: AuthRequest, res: Response) => {
+router.delete('/:id', authMiddleware, superAdminOnly, (req: AuthRequest, res: Response) => {
   const { id } = req.params;
   const user = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'employee'").get(id);
   if (!user) return res.status(404).json({ error: '员工不存在' });
