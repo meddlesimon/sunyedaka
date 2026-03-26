@@ -921,35 +921,8 @@ app.use('/api/wechat', wechatRoutes);
 app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 // 托管前端静态文件
 const distPath = path.join(__dirname, '../frontend-dist');
-
-// ⚡ 微信快速跳转（必须在 express.static 之前，否则 index.html 会被 static 直接返回）
-const WECHAT_APPID = process.env.WECHAT_APPID || 'wx218dc6cca1d33a7c';
-app.get(['/', '/wechat-entry'], (req, res) => {
-  const ua = req.headers['user-agent'] || '';
-  const isWeChat = /MicroMessenger/i.test(ua);
-  const hasParams = req.query.token || req.query.openid || req.query.error || req.query.bind;
-
-  // 检查 cookie 中是否有 logged_in 标记
-  const cookieStr = req.headers.cookie || '';
-  const hasLoginCookie = cookieStr.includes('logged_in=1');
-
-  // 已登录用户 或 带回调参数 → 直接返回前端 HTML
-  if (hasLoginCookie || hasParams) {
-    return res.sendFile(path.join(distPath, 'index.html'));
-  }
-
-  // 微信环境 + 首次用户 → 直接 302 到微信授权（跳过 JS 加载）
-  if (isWeChat) {
-    const protocol = req.headers['x-forwarded-proto'] || 'https';
-    const host = req.headers.host || 'daka.sunyeupupup.com';
-    const redirectUri = encodeURIComponent(`${protocol}://${host}/api/wechat/redirect`);
-    const authUrl = `https://open.weixin.qq.com/connect/oauth2/authorize?appid=${WECHAT_APPID}&redirect_uri=${redirectUri}&response_type=code&scope=snsapi_base&state=STATE#wechat_redirect`;
-    return res.redirect(authUrl);
-  }
-
-  // 非微信环境 → 返回前端 SPA
-  res.sendFile(path.join(distPath, 'index.html'));
-});
+// 静态文件（JS/CSS/图片等）
+app.use(express.static(distPath));
 
 // 静态文件（JS/CSS/图片等，不会匹配 / 了因为上面已经处理）
 app.use(express.static(distPath));

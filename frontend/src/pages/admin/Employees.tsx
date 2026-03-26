@@ -141,7 +141,6 @@ export default function AdminEmployees() {
               <tr>
                 <th className="text-left px-6 py-3 text-gray-500 font-medium">姓名</th>
                 <th className="text-left px-6 py-3 text-gray-500 font-medium">用户名</th>
-                <th className="text-left px-6 py-3 text-gray-500 font-medium">微信绑定</th>
                 <th className="text-left px-6 py-3 text-gray-500 font-medium">班次时间池</th>
                 <th className="text-left px-6 py-3 text-gray-500 font-medium">创建时间</th>
                 <th className="text-right px-6 py-3 text-gray-500 font-medium">操作</th>
@@ -155,13 +154,6 @@ export default function AdminEmployees() {
                   <tr key={emp.id} className="hover:bg-gray-50">
                     <td className="px-6 py-3 font-medium text-gray-800">{emp.name}</td>
                     <td className="px-6 py-3 text-gray-500">@{emp.username}</td>
-                    <td className="px-6 py-3">
-                      {emp.wechat_openid ? (
-                        <span className="bg-green-100 text-green-700 text-xs px-2 py-0.5 rounded-full">已绑定</span>
-                      ) : (
-                        <span className="bg-gray-100 text-gray-400 text-xs px-2 py-0.5 rounded-full">未绑定</span>
-                      )}
-                    </td>
                     <td className="px-6 py-3">
                       <div className="flex flex-wrap gap-1">
                         {displayShifts.map((s, i) => (

@@ -1,17 +1,20 @@
+import React, { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
-import AdminLogin from './pages/admin/Login';
-import EmployeeLogin from './pages/employee/Login';
-import AdminDashboard from './pages/admin/Dashboard';
-import AdminEmployees from './pages/admin/Employees';
-import AdminRecords from './pages/admin/Records';
-import AdminSettings from './pages/admin/Settings';
-import EmployeeCheckin from './pages/employee/Checkin';
-import EmployeeHistory from './pages/employee/History';
-import AdminLayout from './components/shared/AdminLayout';
-import EmployeeLayout from './components/shared/EmployeeLayout';
-import AIHealth from './pages/AIHealth';
-import WechatEntry from './pages/employee/WechatEntry';
+
+// 路由级懒加载：Vite 会自动将每个页面拆分为独立的小文件
+// 首屏只需下载核心框架 + 登录页的极小代码包
+const AdminLogin = React.lazy(() => import('./pages/admin/Login'));
+const EmployeeLogin = React.lazy(() => import('./pages/employee/Login'));
+const AdminDashboard = React.lazy(() => import('./pages/admin/Dashboard'));
+const AdminEmployees = React.lazy(() => import('./pages/admin/Employees'));
+const AdminRecords = React.lazy(() => import('./pages/admin/Records'));
+const AdminSettings = React.lazy(() => import('./pages/admin/Settings'));
+const EmployeeCheckin = React.lazy(() => import('./pages/employee/Checkin'));
+const EmployeeHistory = React.lazy(() => import('./pages/employee/History'));
+const AdminLayout = React.lazy(() => import('./components/shared/AdminLayout'));
+const EmployeeLayout = React.lazy(() => import('./components/shared/EmployeeLayout'));
+const AIHealth = React.lazy(() => import('./pages/AIHealth'));
 
 function ProtectedAdmin({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -24,7 +27,7 @@ function ProtectedAdmin({ children }: { children: React.ReactNode }) {
 function ProtectedEmployee({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return null;
-  if (!user) return <Navigate to="/wechat-entry" replace />;
+  if (!user) return <Navigate to="/employee/login" replace />;
   return <>{children}</>;
 }
 
@@ -32,9 +35,9 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <Suspense fallback={null}>
         <Routes>
-          <Route path="/" element={<Navigate to="/wechat-entry" replace />} />
-          <Route path="/wechat-entry" element={<WechatEntry />} />
+          <Route path="/" element={<Navigate to="/employee/login" replace />} />
           <Route path="/ai-health" element={<AIHealth />} />
 
           {/* 管理员 */}
@@ -69,6 +72,7 @@ export default function App() {
             <Route path="history" element={<EmployeeHistory />} />
           </Route>
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

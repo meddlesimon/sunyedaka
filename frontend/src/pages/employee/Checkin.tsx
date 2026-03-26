@@ -28,10 +28,7 @@ async function callGeminiAI(prompt: string): Promise<string> {
   return json.choices?.[0]?.message?.content?.trim() || '祝您工作愉快！';
 }
 
-// 全局缓存已采集的 IPv6 地址（避免每次打卡都重新采集）
-let cachedIpv6List: string[] | null = null;
-let cacheTimestamp = 0;
-const CACHE_TTL = 60000; // 缓存 60 秒
+// 每次打卡实时采集 IPv6（不做缓存，防止切换网络后用旧 IP 蒙混过关）
 
 // 通过第三方 API 获取公网 IPv6
 async function fetchPublicIPv6(): Promise<string | null> {
@@ -78,14 +75,8 @@ function collectWebRTCIPs(): Promise<string[]> {
   });
 }
 
-// 综合采集 IPv6 地址（带缓存）
+// 实时采集 IPv6 地址（无缓存）
 async function collectIpv6Addresses(): Promise<string[]> {
-  const now = Date.now();
-  if (cachedIpv6List && now - cacheTimestamp < CACHE_TTL) {
-    return cachedIpv6List;
-  }
-
-  // 并行采集
   const [publicIp, webrtcIps] = await Promise.all([
     fetchPublicIPv6(),
     collectWebRTCIPs(),
@@ -96,9 +87,6 @@ async function collectIpv6Addresses(): Promise<string[]> {
   for (const ip of webrtcIps) {
     if (!result.includes(ip)) result.push(ip);
   }
-
-  cachedIpv6List = result;
-  cacheTimestamp = now;
   return result;
 }
 

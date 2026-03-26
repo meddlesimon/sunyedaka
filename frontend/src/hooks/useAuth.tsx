@@ -23,29 +23,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // 先检查 localStorage
-    let storedToken = localStorage.getItem('token');
-    let storedUser = localStorage.getItem('user');
-
-    // 如果 localStorage 没有，检查 cookie（微信 OAuth 回调设置的）
-    if (!storedToken || !storedUser) {
-      const cookies = document.cookie.split(';').reduce((acc, c) => {
-        const [k, ...v] = c.trim().split('=');
-        acc[k] = decodeURIComponent(v.join('='));
-        return acc;
-      }, {} as Record<string, string>);
-
-      if (cookies['wechat_token'] && cookies['wechat_user']) {
-        storedToken = cookies['wechat_token'];
-        storedUser = cookies['wechat_user'];
-        // 存入 localStorage
-        localStorage.setItem('token', storedToken);
-        localStorage.setItem('user', storedUser);
-        // 清除 cookie
-        document.cookie = 'wechat_token=; max-age=0; path=/';
-        document.cookie = 'wechat_user=; max-age=0; path=/';
-      }
-    }
+    const storedToken = localStorage.getItem('token');
+    const storedUser = localStorage.getItem('user');
 
     if (storedToken && storedUser) {
       setToken(storedToken);
